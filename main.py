@@ -145,11 +145,11 @@ def process_pdf(input_pdf_path, output_pdf_path, weights_path,
 if __name__ == "__main__":
     # Пример конфигурации
     CONFIG = {
-        "input_pdf_path": "C:/Users/Egor/Desktop/test_pdf_to_image/test_new/page_001_strong_noise.pdf",
-        "output_pdf_path": "C:/Users/Egor/Desktop/test_pdf_to_image/test_new/ready.pdf",
+        "input_pdf_path": "C:/Users/EgorP/OneDrive/Desktop/test_pdf_to_image/final_test/test_1.pdf",
+        "output_pdf_path": "C:/Users/EgorP/OneDrive/Desktop/test_pdf_to_image/final_test/clean_1.pdf",
         "weights_path": "best_unet.ckpt",
         "dpi": 300,
-        "poppler_path": "C:/All/poppler-25.12.0/Library/bin",  # укажите ваш путь или None        
+        "poppler_path": "C:/poppler-26.02.0/Library/bin",  # укажите ваш путь или None        
         "tile_size": 512,
         "overlap": 64,
         "median_kernel": 3,
