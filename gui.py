@@ -2,6 +2,7 @@ import torch  # важно: импорт до PyQt5, чтобы избежать
 
 import sys
 import os
+import numpy as np
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QScrollArea, QWidget, QVBoxLayout, QHBoxLayout,
                              QLabel, QLineEdit, QPushButton, QComboBox, QTextEdit, QProgressBar,
                              QGroupBox, QFileDialog, QMessageBox, QFrame, QStyle)
@@ -13,10 +14,11 @@ from main import process_pdf
 
 class ProcessingThread(QThread):
     progress_updated = pyqtSignal(int)
+    stage_updated = pyqtSignal(int, str, object)
     log_message = pyqtSignal(str)
     finished_signal = pyqtSignal(bool)
     # Для превью: передаём оригинал первой страницы и очищенную
-    preview_ready = pyqtSignal(object, object)  # (original_numpy, cleaned_numpy)
+    preview_ready = pyqtSignal(object, object)
 
     def __init__(self, params):
         super().__init__()
@@ -32,6 +34,11 @@ class ProcessingThread(QThread):
                 return
             self.progress_updated.emit(value)
 
+        def report_stage(percent, name, image):
+            if self._is_cancelled:
+                return
+            self.stage_updated.emit(percent, name, image)
+
         def report_log(msg):
             if self._is_cancelled:
                 return
@@ -45,20 +52,12 @@ class ProcessingThread(QThread):
         # Сохраним первую страницу до и после обработки для превью
         first_original = None
         first_cleaned = None
-
-        # Расширим process_pdf, чтобы она возвращала изображения через callback
-        # Создадим функцию для захвата превью
+        
         def capture_preview(page_idx, original_img, cleaned_img):
             nonlocal first_original, first_cleaned
             if page_idx == 0:
                 first_original = original_img
                 first_cleaned = cleaned_img
-
-        # Временно подменим process_pdf? Лучше добавить параметр preview_callback в process_pdf.
-        # Но чтобы не переписывать main.py, сделаем хук: модифицируем process_pdf локально.
-        # Проще: после завершения обработки загрузим первую страницу из выходного PDF.
-        # Для простоты пока загружаем из выходного PDF. Позже можно расширить.
-
         try:
             success = process_pdf(
                 input_pdf_path=self.params['input_path'],
@@ -72,7 +71,8 @@ class ProcessingThread(QThread):
                 median_kernel=self.params['median_kernel'],
                 gaussian_kernel=self.params['gaussian_kernel'],
                 sigma=self.params['sigma'],
-                progress_callback=report_progress
+                progress_callback=report_progress,
+                stage_callback=report_stage
             )
             if self._is_cancelled:
                 self.finished_signal.emit(False)
@@ -120,14 +120,25 @@ class ZoomableLabel(QLabel):
         self.zoom_factor = max(0.1, min(5.0, self.zoom_factor))
         self.update_zoom()
 
+    def set_pixmap_keep_zoom(self, pixmap):
+        self.original_pixmap = pixmap
+        self.update_zoom()   # пересчитывает отображение с текущим zoom_factor
+
     def update_zoom(self):
         if self.original_pixmap is None:
             return
-        new_w = int(self.original_pixmap.width() * self.zoom_factor)
-        new_h = int(self.original_pixmap.height() * self.zoom_factor)
-        scaled = self.original_pixmap.scaled(new_w, new_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        self.setPixmap(scaled)
-        self.resize(new_w, new_h)
+        if self.zoom_factor == 1.0:
+            # Режим "вписать в окно" – масштабируем под размер виджета
+            scaled = self.original_pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.setPixmap(scaled)
+            # Не изменяем собственный размер, полагаемся на scroll_area
+        else:
+            # Увеличенный режим (для тайлов)
+            new_w = int(self.original_pixmap.width() * self.zoom_factor)
+            new_h = int(self.original_pixmap.height() * self.zoom_factor)
+            scaled = self.original_pixmap.scaled(new_w, new_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.setPixmap(scaled)
+            self.resize(new_w, new_h)
 
     def resizeEvent(self, event):
         if self.original_pixmap is not None and self.zoom_factor == 1.0:
@@ -271,17 +282,17 @@ class MainWindow(QMainWindow):
         left_layout.addStretch()
         main_layout.addWidget(left_panel)
 
-        # Правая область: предпросмотр (#3B3B3B) с кнопкой-глазом
+        # Правая область: предпросмотр (#3B3B3B)
         right_panel = QFrame()
         right_panel.setObjectName("rightPanel")
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(10, 10, 10, 10)
 
-        # Верхняя панель с кнопкой-глазом (левый верхний угол)
+        # Верхняя панель (левый верхний угол)
         top_bar = QHBoxLayout()
         self.eye_btn = QPushButton()
         self.eye_btn.setObjectName("eyeBtn")
-        self.eye_btn.setIcon(self.style().standardIcon(3))  # стандартная иконка "глаз"
+        self.eye_btn.setIcon(self.style().standardIcon(3))
         self.eye_btn.setIconSize(QSize(28, 28))
         self.eye_btn.setFixedSize(40, 40)
         self.eye_btn.setCheckable(True)
@@ -309,18 +320,18 @@ class MainWindow(QMainWindow):
     def apply_styles(self):
         self.setStyleSheet("""
             QMainWindow {
-                background-color: #2A2A2A;
+                background-color: #595959;
             }
             #leftPanel {
-                background-color: #282828;
+                background-color: #595959;
                 border: none;
             }
             #rightPanel {
-                background-color: #3B3B3B;
+                background-color: #A9A9A9;
                 border: none;
             }
             QLabel {
-                color: #9C9C9C;
+                color: #000000;
                 font-size: 12px;
             }
             #settingsTitle {
@@ -329,15 +340,15 @@ class MainWindow(QMainWindow):
                 margin-bottom: 10px;
             }
             QLineEdit, QComboBox {
-                background-color: #3B3B3B;
-                color: #9C9C9C;
+                background-color: #A9A9A9;
+                color: #000000;
                 border: 1px solid #555;
                 border-radius: 4px;
                 padding: 5px;
             }
             QPushButton {
-                background-color: #3B3B3B;
-                color: #9C9C9C;
+                background-color: #A9A9A9;
+                color: #000000;
                 border: 1px solid #555;
                 border-radius: 4px;
                 padding: 4px;
@@ -366,16 +377,16 @@ class MainWindow(QMainWindow):
                 border: none;
             }
             #eyeBtn:hover {
-                background-color: #282828;
+                background-color: #595959;
                 border-radius: 20px;
             }
             #previewLabel {
-                background-color: #3B3B3B;
+                background-color: #595959;
                 border: 1px solid #555;
             }
             QProgressBar {
-                background-color: #3B3B3B;
-                color: #9C9C9C;
+                background-color: #A9A9A9;
+                color: #000000;
                 border: 1px solid #555;
                 border-radius: 4px;
                 text-align: center;
@@ -385,8 +396,8 @@ class MainWindow(QMainWindow):
                 border-radius: 4px;
             }
             QTextEdit {
-                background-color: #3B3B3B;
-                color: #9C9C9C;
+                background-color: #A9A9A9;
+                color: #000000;
                 border: 1px solid #555;
                 border-radius: 4px;
                 font-family: monospace;
@@ -395,7 +406,6 @@ class MainWindow(QMainWindow):
         """)
 
     def load_preview_from_pdf(self, pdf_path):
-        """Загружает первую страницу PDF для предпросмотра"""
         try:
             from pdf2image import convert_from_path
             poppler_path = self.poppler_edit.text().strip() or None
@@ -486,6 +496,7 @@ class MainWindow(QMainWindow):
         self.preview_label.setText("Обработка...")
 
         self.processing_thread = ProcessingThread(params)
+        self.processing_thread.stage_updated.connect(self.on_stage_update)
         self.processing_thread.progress_updated.connect(self.update_progress)
         self.processing_thread.log_message.connect(self.append_log)
         self.processing_thread.finished_signal.connect(self.processing_finished)
@@ -511,6 +522,32 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(value)
         if value >= 100:
             self.progress_bar.setVisible(False)
+
+    def on_stage_update(self, percent, stage_name, image):
+        self.progress_bar.setValue(percent)
+        self.append_log(f"[{percent}%] {stage_name}")
+        if image is not None and isinstance(image, np.ndarray):
+            h, w = image.shape[:2]
+            if len(image.shape) == 2:
+                qimg = QImage(image.tobytes(), w, h, w, QImage.Format_Grayscale8)
+            else:
+                # Если изображение цветное (3 канала)
+                qimg = QImage(image.tobytes(), w, h, w * 3, QImage.Format_RGB888)
+            pixmap = QPixmap.fromImage(qimg)
+
+            # Управление масштабом
+            if "Исходный чертёж" in stage_name or "Собранная маска" in stage_name or "Очищенное изображение" in stage_name:
+                # Полное изображение – сброс масштаба
+                self.preview_label.set_pixmap(pixmap)   # zoom_factor станет 1.0
+            elif "тайл" in stage_name:
+                # Для тайлов – увеличиваем масштаб (например, в 2.5 раза)
+                self.preview_label.zoom_factor = 1.5
+                # Используем метод, сохраняющий zoom (должен быть определён в ZoomableLabel)
+                self.preview_label.set_pixmap_keep_zoom(pixmap)
+            else:
+                self.preview_label.set_pixmap(pixmap)
+            
+            QApplication.processEvents()
 
     def append_log(self, msg):
         self.log_text.append(msg)

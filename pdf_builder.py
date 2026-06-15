@@ -1,12 +1,7 @@
-"""
-Сборка очищенных изображений в PDF.
-"""
-
 import os
 import tempfile
 from PIL import Image
 import img2pdf
-
 
 def images_to_pdf(images, metadatas, output_pdf_path, dpi=None, auto_rotate=False):
     if not images:
@@ -39,7 +34,6 @@ def images_to_pdf(images, metadatas, output_pdf_path, dpi=None, auto_rotate=Fals
                 os.unlink(tf)
             except OSError:
                 pass
-
 
 def save_as_png(image, output_path):
     Image.fromarray(image, mode='L').save(output_path, format='PNG')
